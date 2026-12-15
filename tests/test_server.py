@@ -263,6 +263,7 @@ LXPLUS_TOOLS = {
     "lxplus_condor_history",
     "lxplus_crab_status",
 }
+# Mattermost tools are registered only with the "mattermost" opt-in.
 ALL_TOOLS = (
     BOOTSTRAP_TOOLS
     | INDICO_TOOLS
@@ -274,7 +275,6 @@ ALL_TOOLS = (
     | TWIKI_TOOLS
     | CMSONLINE_TOOLS
     | JIRA_TOOLS
-    | MATTERMOST_TOOLS
     | MCM_TOOLS
     | DAS_TOOLS
     | DQM_TOOLS
@@ -491,6 +491,25 @@ async def test_server_exposes_m1_tools(settings: Settings) -> None:
     assert bounded["maximum"] == 900
 
 
+async def test_mattermost_is_opt_in(settings: Settings) -> None:
+    """Without the opt-in no Mattermost tool, search source, section or route exists."""
+    server = build_server(settings)
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    assert not MATTERMOST_TOOLS & tools.keys()
+    for name in ("cern_search", "mine_overview"):
+        listed = json.dumps([tools[name].description, tools[name].input_schema])
+        assert "mattermost" not in listed.lower(), name
+    assert "mattermost" not in (server.instructions or "").lower()
+
+    for opt_in in ("mattermost", "mattermost_dm", "all"):
+        opted = build_server(settings.model_copy(update={"personal_sources": (opt_in,)}))
+        tools = {tool.name: tool for tool in await opted.list_tools()}
+        assert set(tools) == ALL_TOOLS | MATTERMOST_TOOLS, opt_in
+        assert "mattermost" in json.dumps(tools["cern_search"].input_schema)
+        assert "mattermost" in json.dumps(tools["mine_overview"].input_schema)
+        assert "mattermost_*" in (opted.instructions or "")
+
+
 async def test_twiki_fetch_tools_require_web(settings: Settings) -> None:
     server = build_server(settings)
     tools = await server.list_tools()
@@ -514,7 +533,7 @@ async def test_protected_health_returns_structured_auth_required(
 
 @pytest.mark.parametrize("tool_name", sorted(ADAPTER_CALLS))
 async def test_adapter_tools_are_auth_gated(settings: Settings, tool_name: str) -> None:
-    server = build_server(settings)
+    server = build_server(settings.model_copy(update={"personal_sources": ("mattermost",)}))
     result = await server.call_tool(tool_name, ADAPTER_CALLS[tool_name])
     payload = envelope(result)
     assert payload is not None

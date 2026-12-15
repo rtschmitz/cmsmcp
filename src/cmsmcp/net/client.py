@@ -27,11 +27,13 @@ from cmsmcp.contracts.errors import (
 from cmsmcp.net.safety import (
     check_read_only_post,
     check_read_only_url,
+    host_matches,
     redact_url,
     validate_headers,
     validate_method,
     validate_url,
 )
+from cmsmcp.policy import MATTERMOST, PersonalSourceDisabledError, source_enabled
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _CHUNK_SIZE = 64 * 1024
@@ -107,6 +109,30 @@ class SafeHttpClient:
             follow_redirects=False, trust_env=False, verify=oscompat.trust_context()
         )
         self._grid_client: httpx.AsyncClient | None = None
+        # Hosts of opt-in sources the user has not opted into: never contacted
+        # (no request, no redirect hop, so no lazy session warm-up either).
+        mattermost_host = urlsplit(settings.mattermost_base_url).hostname
+        self._withheld_hosts: tuple[tuple[str, str], ...] = (
+            ((mattermost_host, MATTERMOST),)
+            if mattermost_host and not source_enabled(settings, MATTERMOST)
+            else ()
+        )
+
+    def _validate_url(self, url: str) -> str:
+        """Host allowlist plus the opt-in gate for withheld sources."""
+        target = validate_url(url, allowed_hosts=self.settings.allowed_hosts)
+        host = urlsplit(target).hostname or ""
+        for withheld, source in self._withheld_hosts:
+            if host_matches(host, (f"*.{withheld}",)):
+                raise PersonalSourceDisabledError(
+                    f"{withheld} is not enabled for cmsmcp",
+                    instructions=(
+                        "Only if the user asked for this: they can opt in with `cmsmcp setup "
+                        f"policy` (or add '{source}' to CMSMCP_PERSONAL_SOURCES), then restart "
+                        "the MCP server."
+                    ),
+                )
+        return target
 
     async def __aenter__(self) -> SafeHttpClient:
         return self
@@ -218,7 +244,7 @@ class SafeHttpClient:
                 instructions="Check whether the endpoint requires an adapter-specific flow.",
             )
         target = urljoin(str(response.url), response.headers["location"])
-        target = validate_url(target, allowed_hosts=self.settings.allowed_hosts)
+        target = self._validate_url(target)
         return check_read_only_url(target, strict=strict)
 
     async def _read_content(self, response: httpx.Response, *, method: str) -> bytes:
@@ -332,7 +358,7 @@ class SafeHttpClient:
         """
         safe_method = validate_method(method)
         safe_headers = validate_headers(headers)
-        target = validate_url(url, allowed_hosts=self.settings.allowed_hosts)
+        target = self._validate_url(url)
         check_read_only_url(target)
         origin_host = urlsplit(target).hostname
 
@@ -437,7 +463,7 @@ class SafeHttpClient:
         the call site's host allowlist. A redirect is followed as a body-less
         GET (what browsers do after a 302/303), never re-posted.
         """
-        target = validate_url(url, allowed_hosts=self.settings.allowed_hosts)
+        target = self._validate_url(url)
         host = urlsplit(target).hostname
         if host is None or not any(
             host == allowed or host.endswith(f".{allowed}") for allowed in allowlist
@@ -569,7 +595,7 @@ class SafeHttpClient:
         """
         validate_method("GET")
         self.settings.ensure_directories()
-        target = validate_url(url, allowed_hosts=self.settings.allowed_hosts)
+        target = self._validate_url(url)
         check_read_only_url(target, strict=True)
         final = self._managed_download_path(destination)
         temporary = final.with_name(f".{final.name}.{time.time_ns()}.part")

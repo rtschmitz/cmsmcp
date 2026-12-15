@@ -145,6 +145,7 @@ def make_client(tmp_path: Path, router: Router) -> SafeHttpClient:
         state_dir=tmp_path,
         require_sso=False,
         browser_executable=None,
+        personal_sources=("mattermost",),
     )
     auth = AuthService(settings)
     transport = httpx.MockTransport(router)

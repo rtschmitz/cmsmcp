@@ -77,10 +77,14 @@ def test_rejected_token_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_policy_step_writes_choices(tmp_path: Path) -> None:
-    io, said = _io(["y"])
+    io, said = _io(["y", "y"])
     Setup(io, lambda: Settings(state_dir=tmp_path)).step_policy()
-    assert Settings(state_dir=tmp_path).personal_sources == ("mattermost_dm",)
+    assert Settings(state_dir=tmp_path).personal_sources == ("mattermost", "mattermost_dm")
     assert not any("action" in line.lower() for line in said)
+    io, _ = _io(["y", "n"])
+    Setup(io, lambda: Settings(state_dir=tmp_path)).step_policy()
+    assert Settings(state_dir=tmp_path).personal_sources == ("mattermost",)
+    # Declining Mattermost clears every opt-in without asking about DMs.
     io, _ = _io(["n"])
     Setup(io, lambda: Settings(state_dir=tmp_path)).step_policy()
     assert Settings(state_dir=tmp_path).personal_sources == ()

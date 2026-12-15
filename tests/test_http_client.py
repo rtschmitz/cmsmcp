@@ -14,6 +14,7 @@ from cmsmcp.auth.store import SessionStore
 from cmsmcp.config.settings import Settings
 from cmsmcp.contracts.errors import PolicyViolationError, RequestTooLargeError, UpstreamError
 from cmsmcp.net.client import SafeHttpClient
+from cmsmcp.policy import PersonalSourceDisabledError
 
 
 def _client_with_transport(
@@ -464,6 +465,7 @@ async def test_json_post_warms_site_and_retries_once(
     settings: Settings, valid_storage_state: dict[str, Any], future_epoch: float
 ) -> None:
     """Read-only JSON POST searches self-heal like GETs when a mapped site 401s."""
+    settings = settings.model_copy(update={"personal_sources": ("mattermost",)})
     warmed: list[list[str]] = []
 
     async def site_warmer(
@@ -597,3 +599,34 @@ async def test_service_headers_do_not_follow_cross_host_redirects(settings: Sett
     )
     assert requests[0].headers["Authorization"] == "Bearer indp_secret"
     assert "authorization" not in requests[1].headers
+
+
+async def test_mattermost_host_is_never_contacted_without_opt_in(settings: Settings) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "service.cern.ch":
+            return httpx.Response(302, headers={"location": "https://mattermost.web.cern.ch/x"})
+        return httpx.Response(200, json={})
+
+    client, requests = _client_with_transport(handler, settings)
+    url = "https://mattermost.web.cern.ch/api/v4/users/me"
+    with pytest.raises(PersonalSourceDisabledError):
+        await client.request("GET", url, authenticated=False)
+    with pytest.raises(PersonalSourceDisabledError):
+        await client.download(url, authenticated=False)
+    with pytest.raises(PersonalSourceDisabledError):
+        await client.request_json_post(
+            "https://mattermost.web.cern.ch/api/v4/teams/abc/posts/search",
+            json_body={"terms": "x"},
+            allowlist=("mattermost.web.cern.ch",),
+            authenticated=False,
+        )
+    assert requests == []
+    # A redirect hop into Mattermost is refused as well.
+    with pytest.raises(PersonalSourceDisabledError):
+        await client.request("GET", "https://service.cern.ch/data", authenticated=False)
+    assert [r.url.host for r in requests] == ["service.cern.ch"]
+
+    opted = settings.model_copy(update={"personal_sources": ("mattermost",)})
+    client, requests = _client_with_transport(handler, opted)
+    response = await client.request("GET", url, authenticated=False)
+    assert response.status_code == 200

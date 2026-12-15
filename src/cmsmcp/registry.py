@@ -4,7 +4,8 @@
 ``@server.tool(name=..., description=...)`` registration (160+ tools across the
 adapter modules) passes through one place that:
 
-1. skips tools whose group is not in the enabled profiles, and refuses to
+1. skips tools whose group is not in the enabled profiles or is an opt-in
+   group the user has not opted into (``OPT_IN_GROUPS``), and refuses to
    register any tool whose effect is not a read (cmsmcp is read-only);
 2. registers the tool as *unstructured* (no ``outputSchema`` in the tool list,
    no duplicate ``structuredContent`` in results);
@@ -39,7 +40,7 @@ from cmsmcp import paging
 from cmsmcp.config.settings import Settings
 from cmsmcp.contracts.results import ToolEnvelope, WithImages
 from cmsmcp.output import budget, cut_point, render_envelope
-from cmsmcp.policy import READ_EFFECTS, Effect, Policy
+from cmsmcp.policy import MATTERMOST, READ_EFFECTS, Effect, Policy, source_enabled
 from cmsmcp.routing import GROUP_GUIDE
 from cmsmcp.tools.common import failure
 
@@ -69,6 +70,10 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "mine": ("mine",),
 }
 PROFILES["personal"] = ("mine", "mattermost", "gitlab", "jira", "indico", "lxplus")
+
+# Groups that stay off, whatever the profiles say, until the user opts the
+# source in (CMSMCP_PERSONAL_SOURCES): group -> opt-in source.
+OPT_IN_GROUPS: dict[str, str] = {"mattermost": MATTERMOST}
 
 CORE_GROUP = "core"
 READ_MORE_TOOL = "cmsmcp_read_more"
@@ -122,6 +127,11 @@ def enabled_groups(profiles: Iterable[str]) -> set[str] | None:
     return groups
 
 
+def withheld_groups(settings: Settings) -> set[str]:
+    """Opt-in groups the user has not opted into (never registered)."""
+    return {g for g, source in OPT_IN_GROUPS.items() if not source_enabled(settings, source)}
+
+
 @dataclass(frozen=True)
 class ToolInfo:
     name: str
@@ -171,6 +181,7 @@ class CmsMcpServer(MCPServer):
         self.policy = policy
         self.tool_infos: dict[str, ToolInfo] = {}
         self._groups = enabled_groups(settings.profiles)
+        self._withheld = withheld_groups(settings)
         self._lazy = settings.tool_mode == "lazy"
         # Lazy mode: non-core tools live on a private server that only
         # cmsmcp_call reaches, so the client's tool list stays tiny.
@@ -184,6 +195,8 @@ class CmsMcpServer(MCPServer):
 
     # ------------------------------------------------------------------ gating
     def group_enabled(self, group: str) -> bool:
+        if group in self._withheld:
+            return False
         return group == CORE_GROUP or self._groups is None or group in self._groups
 
     # ---------------------------------------------------------------- wrapping

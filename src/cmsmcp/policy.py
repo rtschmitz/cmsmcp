@@ -7,6 +7,11 @@ cmsmcp is a read-only data-retrieval server. Every tool declares an
 - ``read-personal`` content (Mattermost DMs, ...) is refused unless the user
   opted the source in (``CMSMCP_PERSONAL_SOURCES``).
 
+Mattermost as a whole is an opt-in source too (``mattermost``; the
+``mattermost_dm`` opt-in implies it): without it the mattermost_* tools are
+not registered, ``cern_search``/``mine_overview`` skip Mattermost, and the
+shared HTTP client refuses every request to the Mattermost host.
+
 The registry refuses to register a tool with any other effect. Every tool call
 is appended to a local audit log (``audit.jsonl``, owner-only) with clipped
 argument values and no secrets.
@@ -42,6 +47,19 @@ class Effect(StrEnum):
 # Explicit, not frozenset(Effect): a new effect member must not become
 # registrable by accident (the registry refuses anything outside this set).
 READ_EFFECTS = frozenset({Effect.READ, Effect.READ_PERSONAL})
+
+
+# Opt-in source names (CMSMCP_PERSONAL_SOURCES).
+MATTERMOST = "mattermost"
+MATTERMOST_DM = "mattermost_dm"
+# A wider opt-in that implies a narrower one: reading DMs implies Mattermost.
+_IMPLIED_BY: dict[str, tuple[str, ...]] = {MATTERMOST: (MATTERMOST_DM,)}
+
+
+def source_enabled(settings: Settings, source: str) -> bool:
+    """Whether the user opted ``source`` in (directly, via ``all``, or implied)."""
+    enabled = set(settings.personal_sources)
+    return bool(enabled & {"all", source, *_IMPLIED_BY.get(source, ())})
 
 
 class PersonalSourceDisabledError(CMSMCPError):
@@ -80,8 +98,7 @@ class Policy:
 
     # --- personal data ---------------------------------------------------
     def personal_allowed(self, source: str) -> bool:
-        enabled = set(self.settings.personal_sources)
-        return "all" in enabled or source in enabled
+        return source_enabled(self.settings, source)
 
     def require_personal(self, source: str, what: str) -> None:
         if not self.personal_allowed(source):

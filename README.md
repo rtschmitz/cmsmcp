@@ -40,8 +40,8 @@ Secrets live in `~/.config/cmsmcp/secrets/<field>` (mode 0600, ignored if readab
 ## Using it efficiently
 
 - **Pick sources from the question.** The server instructions carry a routing guide (which group answers which kind of question) and the strategy: choose sources, run independent searches in parallel, iterate with other keywords, then open details.
-- `cern_search(query, sources=[...], limit=5)` searches several sources in one call and returns `[source] title — url (date)` + snippet lines. Defaults when the target is unknown: indico, docs (cms-search incl. TWiki), gitlab, mattermost, cms-talk, glance, inspire; optional: jira (slow), github, cds, docdb, servicenow, gocms, hypernews, cms-pub-talk, root-forum.
-- `mine_overview` returns your GitLab review requests/MRs/issues/to-dos, Jira issues and Mattermost mentions in one call.
+- `cern_search(query, sources=[...], limit=5)` searches several sources in one call and returns `[source] title — url (date)` + snippet lines. Defaults when the target is unknown: indico, docs (cms-search incl. TWiki), gitlab, mattermost (only with the Mattermost opt-in), cms-talk, glance, inspire; optional: jira (slow), github, cds, docdb, servicenow, gocms, hypernews, cms-pub-talk, root-forum.
+- `mine_overview` returns your GitLab review requests/MRs/issues/to-dos, Jira issues and (with the Mattermost opt-in) Mattermost mentions in one call.
 - `CMSMCP_PROFILES` limits the tool list (e.g. `docs,meetings,code,personal`); `CMSMCP_TOOL_MODE=lazy` lists only `cmsmcp_find_tools` / `cmsmcp_describe_tool` / `cmsmcp_call` plus core tools, for clients that load every schema up front.
 - `CMSMCP_OUTPUT_FORMAT=json` gives compact one-line JSON instead of text.
 - **Long results: skim first, then read as deep as needed.** A result longer than the skim (`CMSMCP_MAX_RESULT_CHARS`, 16k chars ≈ 4k tokens) — a long TWiki page, a CI log, a big thread — arrives as its head plus an outline of the rest (`@offset ## heading` lines) and a `ref`. The full text stays in server memory (never on disk, last ~32 cut results), and the agent picks the cheapest path with `cmsmcp_read_more(ref, ...)`:
@@ -53,7 +53,9 @@ Secrets live in `~/.config/cmsmcp/secrets/<field>` (mode 0600, ignored if readab
 
 ## Personal data
 
-- Personal content needs your opt-in (`cmsmcp setup policy` or `CMSMCP_PERSONAL_SOURCES=mattermost_dm`): without it Mattermost direct/group messages and their attachments are hidden from search, channel history, threads and downloads (fail-closed: unknown channels count as private), and the generic `cern_fetch_page` / `cern_download_file` refuse Mattermost URLs.
+- **Mattermost is off by default.** Enable it with `cmsmcp setup policy` or `CMSMCP_PERSONAL_SOURCES=mattermost`, then restart the server. Without it no `mattermost_*` tool is registered, `cern_search` and `mine_overview` neither offer nor search Mattermost, the server instructions do not mention it, and the shared HTTP client refuses every request (and redirect hop) to the Mattermost host, so no Mattermost session cookie is minted either.
+- Your Mattermost direct/group messages are a second opt-in (`CMSMCP_PERSONAL_SOURCES=mattermost_dm`, which implies `mattermost`): without it they and their attachments are hidden from search, channel history, threads and downloads (fail-closed: unknown channels count as private), and the generic `cern_fetch_page` / `cern_download_file` refuse Mattermost URLs.
+- These opt-ins are read when the server starts; no tool argument can change them. They bind cmsmcp only: your CERN SSO session itself can reach Mattermost, so an agent that also has a shell running as you is outside this control.
 - Retrieved content is labelled as untrusted data. cmsmcp sends content to whichever model your client uses; check CERN/CMS rules before pointing a commercial model at internal material.
 
 ### Run without a developer checkout (`uvx`)
@@ -326,6 +328,9 @@ a public-only `note`.
 
 ## CERN Mattermost tools (mattermost.web.cern.ch)
 
+Opt-in: registered only with `CMSMCP_PERSONAL_SOURCES=mattermost` (or
+`mattermost_dm`, which also unlocks direct/group messages); see *Personal data*.
+
 Stock Mattermost REST API v4 (CERN fork, observed 11.7.x); every endpoint is
 login-required (anonymous calls answer JSON `401`). Authentication is the
 `MMAUTHTOKEN` session cookie minted by the OAuth handshake at
@@ -552,8 +557,8 @@ directory.web.cern.ch is a Drupal portal whose search tabs delegate to CDS, Indi
 
 ## Unified search and personal overview
 
-- `cern_search` — one query over several sources in parallel (see *Using it efficiently*); failing sources report one line each and never fail the search. Mattermost direct messages are included only with the `mattermost_dm` opt-in.
-- `mine_overview` — GitLab MRs awaiting your review / assigned / authored, assigned issues, to-dos; Jira issues assigned to or reported by you; Mattermost posts mentioning you in the last `days`.
+- `cern_search` — one query over several sources in parallel (see *Using it efficiently*); failing sources report one line each and never fail the search. Mattermost is a source only with the `mattermost` opt-in, its direct messages only with `mattermost_dm`.
+- `mine_overview` — GitLab MRs awaiting your review / assigned / authored, assigned issues, to-dos; Jira issues assigned to or reported by you; with the `mattermost` opt-in, Mattermost posts mentioning you in the last `days`.
 
 ## lxplus tools (Kerberos SSH)
 
@@ -608,7 +613,7 @@ Configuration uses environment variables with the `CMSMCP_` prefix. Common setti
 | `CMSMCP_MAX_READ_CHARS` | `50000` | Most characters one `cmsmcp_read_more` call returns; keep under the client's tool-output cap |
 | `CMSMCP_PROFILES` | `all` | Tool groups/profiles to expose (`search docs meetings literature analysis code chat ops compute mine personal`, or group names) |
 | `CMSMCP_TOOL_MODE` | `direct` | `lazy` hides non-core tools behind find/describe/call |
-| `CMSMCP_PERSONAL_SOURCES` | empty | Opt-ins for personal content, e.g. `mattermost_dm` |
+| `CMSMCP_PERSONAL_SOURCES` | empty | Opt-ins (comma-separated): `mattermost` enables the Mattermost tools at all; `mattermost_dm` also unlocks direct/group messages (implies `mattermost`); `all` |
 | `CMSMCP_AUDIT_ENABLED` | `true` | Local audit log of tool calls |
 | `CMSMCP_LXPLUS_USER` / `CMSMCP_LXPLUS_HOST` / `CMSMCP_LXPLUS_PERSIST` | unset / `lxplus.cern.ch` / `12h` | lxplus SSH target and connection lifetime |
 | `CMSMCP_OTP_DEVICE` | unset | Authenticator app `cmsmcp login` uses when several are registered (number or part of its name; `--device` overrides) |

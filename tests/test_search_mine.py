@@ -11,7 +11,7 @@ from cmsmcp.adapters import cmssearch, indico, jira, mattermost, mine, search
 from cmsmcp.config.settings import Settings
 from cmsmcp.contracts.errors import InvalidInputError, UpstreamError
 from cmsmcp.contracts.results import SearchResult
-from cmsmcp.policy import Policy
+from cmsmcp.policy import PersonalSourceDisabledError, Policy
 
 
 def _sr(source: str, items: list[dict[str, Any]], note: str | None = None) -> SearchResult:
@@ -66,11 +66,11 @@ def stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 async def test_unified_search_merges_sources_and_isolates_failures(
     tmp_path: Path, stubs: dict[str, Any]
 ) -> None:
-    policy = Policy(Settings(state_dir=tmp_path))
+    settings = Settings(state_dir=tmp_path, personal_sources=("mattermost",))
     result = await search.unified_search(
         None,  # type: ignore[arg-type]
-        Settings(state_dir=tmp_path),
-        policy,
+        settings,
+        Policy(settings),
         query=" tracker ",
         sources=["indico", "docs", "jira", "mattermost"],
         limit=3,
@@ -138,7 +138,7 @@ async def test_mine_overview_sections(
     monkeypatch.setattr(mine, "_gitlab_get", gitlab_get)
     monkeypatch.setattr(jira, "search_issues", jira_search)
     monkeypatch.setattr(mattermost, "get_me", get_me)
-    settings = Settings(state_dir=tmp_path)
+    settings = Settings(state_dir=tmp_path, personal_sources=("mattermost",))
     out = await mine.overview(None, settings, Policy(settings), limit=5)  # type: ignore[arg-type]
     assert out["gitlab"]["review_requested"][0]["title"] == "g/p!1 Review me"
     assert out["gitlab"]["todos"][0]["title"] == "mentioned: Fix"
@@ -147,3 +147,22 @@ async def test_mine_overview_sections(
     assert out["mattermost"]["dms_included"] is False
     with pytest.raises(InvalidInputError):
         await mine.overview(None, settings, Policy(settings), sections=["x"])  # type: ignore[arg-type]
+
+
+async def test_mattermost_search_and_section_need_opt_in(
+    tmp_path: Path, stubs: dict[str, Any]
+) -> None:
+    settings = Settings(state_dir=tmp_path)
+    assert "mattermost" not in [s.name for s in search.available_sources(settings)]
+    assert "mattermost" not in mine.available_sections(settings)
+    with pytest.raises(PersonalSourceDisabledError):
+        await search.unified_search(
+            None,  # type: ignore[arg-type]
+            settings,
+            Policy(settings),
+            query="x",
+            sources=["mattermost"],
+        )
+    with pytest.raises(PersonalSourceDisabledError):
+        await mine.overview(None, settings, Policy(settings), sections=["mattermost"])  # type: ignore[arg-type]
+    assert "dms" not in stubs  # Mattermost was never searched

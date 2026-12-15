@@ -36,6 +36,16 @@ def test_audit_log_is_private_and_clips_values(tmp_path: Path) -> None:
     assert len(record["args"]["q"]) < 260
 
 
+def test_mattermost_is_off_by_default_and_implied_by_dm_opt_in(tmp_path: Path) -> None:
+    assert not Policy(Settings(state_dir=tmp_path)).personal_allowed("mattermost")
+    for sources in (("mattermost",), ("mattermost_dm",), ("all",)):
+        settings = Settings(state_dir=tmp_path, personal_sources=sources)
+        assert Policy(settings).personal_allowed("mattermost"), sources
+    # The narrower opt-in does not grant the wider one.
+    only_mm = Settings(state_dir=tmp_path, personal_sources=("mattermost",))
+    assert not Policy(only_mm).personal_allowed("mattermost_dm")
+
+
 async def test_mattermost_dm_reads_need_personal_opt_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -52,7 +62,9 @@ async def test_mattermost_dm_reads_need_personal_opt_in(
     monkeypatch.setattr(mattermost, "get_posts", get_posts)
     args = {"channel_id": "a" * 26}
 
-    closed = build_server(Settings(state_dir=tmp_path, require_sso=False))
+    closed = build_server(
+        Settings(state_dir=tmp_path, require_sso=False, personal_sources=("mattermost",))
+    )
     refused = json.loads((await closed.call_tool("mattermost_get_posts", args)).content[0].text)
     assert refused["status"] == "error" and "personal" in refused["error"]["message"]
     search = await closed.call_tool(

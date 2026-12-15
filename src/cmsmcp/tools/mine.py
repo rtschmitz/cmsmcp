@@ -1,6 +1,9 @@
-"""MCP registration for the personal work-queue overview."""
+"""MCP registration for the personal work-queue overview.
 
-from __future__ import annotations
+No ``from __future__ import annotations``: the ``sections`` enum is built per
+server (the Mattermost section only with the ``mattermost`` opt-in), so the
+annotation must be evaluated where it is defined.
+"""
 
 from typing import Annotated, Literal
 
@@ -24,23 +27,28 @@ def register_mine_tools(
     policy: Policy,
 ) -> None:
     """Register ``mine_overview``."""
+    sections_available = mine.available_sections(settings)
+    section_name = Literal[sections_available]  # type: ignore[valid-type]
+    mentions = (
+        " recent Mattermost posts mentioning them." if "mattermost" in sections_available else ""
+    )
 
     @server.tool(
         name="mine_overview",
         description=(
             "What needs the user's attention, in one call: GitLab merge requests awaiting "
             "their review / assigned / opened by them, assigned issues and to-dos; Jira "
-            "issues assigned to or reported by them; recent Mattermost posts mentioning them. "
+            f"issues assigned to or reported by them;{mentions} "
             "Sections run in parallel; an unavailable section says why."
         ),
     )
     async def mine_overview(
         sections: Annotated[
-            list[Literal["gitlab", "jira", "mattermost"]] | None,
+            list[section_name] | None,
             Field(description="Subset of sections; omit for all."),
         ] = None,
         limit: Annotated[int, Field(ge=1, le=50, description="Items per list.")] = 10,
-        days: Annotated[int, Field(ge=1, le=90, description="Mattermost lookback.")] = 14,
+        days: Annotated[int, Field(ge=1, le=90, description="Mentions lookback.")] = 14,
     ) -> ToolEnvelope:
         """Personal work queues."""
         return await guarded(

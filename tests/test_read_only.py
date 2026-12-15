@@ -143,7 +143,8 @@ def _client(settings: Settings, handler) -> tuple[SafeHttpClient, list[httpx.Req
 
 
 async def test_post_outside_the_registry_is_never_sent(settings: Settings) -> None:
-    client, seen = _client(settings, lambda _r: httpx.Response(200))
+    opted_in = settings.model_copy(update={"personal_sources": ("mattermost",)})
+    client, seen = _client(opted_in, lambda _r: httpx.Response(200))
     with pytest.raises(PolicyViolationError):
         await client.request_json_post(
             "https://mattermost.web.cern.ch/api/v4/posts",

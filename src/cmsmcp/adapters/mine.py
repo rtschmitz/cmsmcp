@@ -5,8 +5,8 @@ Sections (each optional, fetched in parallel, failures reported per section):
 - GitLab: merge requests awaiting your review, assigned to you, and opened by
   you; issues assigned to you; pending to-dos.
 - Jira: unresolved issues assigned to you / reported by you.
-- Mattermost: recent posts mentioning you (direct/group messages only with
-  the ``mattermost_dm`` opt-in).
+- Mattermost: recent posts mentioning you; only with the ``mattermost``
+  opt-in (direct/group messages only with ``mattermost_dm``).
 
 Uses the same credentials as the per-service tools (SSO session, plus
 the GitLab token when configured). Read-only.
@@ -25,9 +25,18 @@ from cmsmcp.adapters.search import items_of
 from cmsmcp.config.settings import Settings
 from cmsmcp.contracts.errors import CMSMCPError, InvalidInputError, UpstreamError
 from cmsmcp.net.client import SafeHttpClient
-from cmsmcp.policy import Policy
+from cmsmcp.policy import MATTERMOST, MATTERMOST_DM, Policy, source_enabled
 
 SECTIONS = ("gitlab", "jira", "mattermost")
+# Section -> opt-in source required before it is offered or fetched.
+_OPT_IN = {"mattermost": MATTERMOST}
+
+
+def available_sections(settings: Settings) -> tuple[str, ...]:
+    """Sections offered to the agent: opt-in sections only once opted in."""
+    return tuple(s for s in SECTIONS if s not in _OPT_IN or source_enabled(settings, _OPT_IN[s]))
+
+
 _OK = 200
 
 
@@ -156,7 +165,7 @@ async def mattermost_section(
         raise UpstreamError("Mattermost did not return your user")
     since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
     teams = await mattermost.list_teams(client, settings)
-    include_dms = policy.personal_allowed("mattermost_dm")
+    include_dms = policy.personal_allowed(MATTERMOST_DM)
     searches = await asyncio.gather(
         *(
             mattermost.search_posts(
@@ -210,10 +219,14 @@ async def overview(
     limit: int = 10,
     days: int = 14,
 ) -> dict[str, Any]:
-    chosen = list(dict.fromkeys(sections or SECTIONS))
+    available = available_sections(settings)
+    chosen = list(dict.fromkeys(sections or available))
     unknown = [s for s in chosen if s not in SECTIONS]
     if unknown:
-        raise InvalidInputError(f"unknown sections {unknown}; choose from {list(SECTIONS)}")
+        raise InvalidInputError(f"unknown sections {unknown}; choose from {list(available)}")
+    for name in chosen:
+        if name not in available:
+            policy.require_personal(_OPT_IN[name], f"The {name} section")
     runners: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {
         "gitlab": lambda: gitlab_section(client, settings, limit),
         "jira": lambda: jira_section(client, limit),

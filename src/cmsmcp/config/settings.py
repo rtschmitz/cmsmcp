@@ -194,7 +194,9 @@ class Settings(BaseSettings):
     tool_mode: Literal["direct", "lazy"] = "direct"
 
     # --- Policy -----------------------------------------------------------
-    # Personal content sources the user opted into, e.g. ["mattermost_dm"].
+    # Opt-in sources (comma-separated, or "all"): "mattermost" enables the
+    # Mattermost tools at all (off by default); "mattermost_dm" also lets them
+    # read direct/group messages (and implies "mattermost").
     personal_sources: Annotated[tuple[str, ...], NoDecode] = ()
     audit_enabled: bool = True
 

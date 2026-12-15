@@ -6,8 +6,9 @@ call returns a short merged list, ``limit`` hits per source, each reduced to
 ``[source] title — url (date)`` plus a clipped snippet. Sources that fail or
 time out report one line each and never fail the whole search.
 
-Personal content follows the policy: Mattermost direct/group messages are
-included only when the user opted into ``mattermost_dm``.
+Opt-in sources follow the policy: Mattermost is searched only when the user
+opted into ``mattermost`` (its direct/group messages only with
+``mattermost_dm``); otherwise it is neither offered nor searched.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from cmsmcp.config.settings import Settings
 from cmsmcp.contracts.errors import CMSMCPError, InvalidInputError
 from cmsmcp.net.client import SafeHttpClient
 from cmsmcp.output import DATE_KEYS, TITLE_KEYS, URL_KEYS
-from cmsmcp.policy import Policy
+from cmsmcp.policy import MATTERMOST, MATTERMOST_DM, Policy, source_enabled
 
 SNIPPET_CHARS = 240
 SOURCE_TIMEOUT_SECONDS = 25.0
@@ -53,13 +54,15 @@ class Source:
     name: str
     guide: str
     default: bool
+    # Opt-in source (CMSMCP_PERSONAL_SOURCES) required before it is offered.
+    opt_in: str | None = None
 
 
 SOURCES: tuple[Source, ...] = (
     Source("indico", "meetings: agendas, talks, slides, minutes", True),
     Source("docs", "CMS documentation incl. TWiki (cms-search index)", True),
     Source("gitlab", "CERN GitLab projects and issues", True),
-    Source("mattermost", "chat posts in your teams (DMs only if opted in)", True),
+    Source("mattermost", "chat posts in your teams (DMs only if opted in)", True, MATTERMOST),
     Source("cms-talk", "CMS Talk forum discussions", True),
     Source("jira", "CERN Jira tickets (slow: full-text over all projects, ~20 s)", False),
     Source("glance", "internal CMS analyses (CADI) by title", True),
@@ -74,7 +77,11 @@ SOURCES: tuple[Source, ...] = (
     Source("root-forum", "ROOT forum", False),
 )
 SOURCE_NAMES = tuple(s.name for s in SOURCES)
-DEFAULT_SOURCES = tuple(s.name for s in SOURCES if s.default)
+
+
+def available_sources(settings: Settings) -> tuple[Source, ...]:
+    """Sources offered to the agent: opt-in sources only once opted in."""
+    return tuple(s for s in SOURCES if s.opt_in is None or source_enabled(settings, s.opt_in))
 
 
 def _first(item: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -160,7 +167,7 @@ class Searcher:
 
     async def mattermost(self, query: str, limit: int) -> list[Hit]:
         teams = await mattermost.list_teams(self.client, self.settings)
-        include_dms = self.policy.personal_allowed("mattermost_dm")
+        include_dms = self.policy.personal_allowed(MATTERMOST_DM)
         searches = await asyncio.gather(
             *(
                 mattermost.search_posts(
@@ -266,13 +273,17 @@ async def unified_search(
     query = query.strip()
     if not query:
         raise InvalidInputError("query must not be empty")
-    chosen = list(dict.fromkeys(sources or DEFAULT_SOURCES))
+    available = available_sources(settings)
+    chosen = list(dict.fromkeys(sources or [s.name for s in available if s.default]))
     unknown = [s for s in chosen if s not in SOURCE_NAMES]
     if unknown:
         raise InvalidInputError(
             f"unknown sources {unknown}",
-            instructions=f"Choose from: {', '.join(SOURCE_NAMES)}.",
+            instructions=f"Choose from: {', '.join(s.name for s in available)}.",
         )
+    for source in SOURCES:
+        if source.name in chosen and source.opt_in and source not in available:
+            policy.require_personal(source.opt_in, f"Searching {source.name}")
     searcher = Searcher(client, settings, policy)
     outcomes = await asyncio.gather(
         *(

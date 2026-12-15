@@ -50,6 +50,7 @@ from cmsmcp.credentials import (
     lxplus_target,
     ssh_options,
 )
+from cmsmcp.policy import MATTERMOST, MATTERMOST_DM, source_enabled
 
 COMMANDS = ("login", "connect", "setup", "status", "doctor", "logout", "audit", "serve")
 # Core: what nearly every tool needs. Everything else is optional and is set up
@@ -70,7 +71,7 @@ OPTIONAL_GUIDE = {
     "grid": "grid certificate / VOMS proxy (DAS, DQM GUI, Rucio)",
     **{t.name: t.unlocks for t in TOKENS},
     "rucio": "your Rucio account name",
-    "policy": "opt in to personal data (Mattermost DMs)",
+    "policy": "opt in to Mattermost (and separately your DMs)",
 }
 _WRITE_SCOPES = frozenset({"api", "write_repository", "sudo", "admin_mode"})
 
@@ -341,16 +342,20 @@ class Setup:
         settings = self.settings
         self.io.say(
             "Personal data.\n"
-            "  Personal sources (e.g. your Mattermost direct messages) stay hidden from the agent\n"
-            "  unless you opt in."
+            "  Mattermost is off unless you opt in: without it cmsmcp offers no Mattermost tools\n"
+            "  and never contacts Mattermost. Your direct/group messages are a second opt-in."
         )
-        dms = "mattermost_dm" in settings.personal_sources
-        if _yes(
-            self.io, "  Let the agent read your Mattermost direct/group messages?", default=dms
+        enabled = source_enabled(settings, MATTERMOST)
+        if not _yes(
+            self.io, "  Let the agent read your Mattermost teams and channels?", default=enabled
         ):
-            set_option("personal_sources", "mattermost_dm")
-        else:
             set_option("personal_sources", None)
+            return
+        dms = source_enabled(settings, MATTERMOST_DM)
+        if _yes(self.io, "  Also your Mattermost direct/group messages?", default=dms):
+            set_option("personal_sources", f"{MATTERMOST},{MATTERMOST_DM}")
+        else:
+            set_option("personal_sources", MATTERMOST)
 
 
 def dependency_problems(settings: Settings) -> list[str]:

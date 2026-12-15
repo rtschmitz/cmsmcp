@@ -35,7 +35,7 @@ from cmsmcp.contracts.results import (
 from cmsmcp.net.client import SafeHttpClient
 from cmsmcp.net.safety import check_read_only_url, validate_url
 from cmsmcp.policy import PersonalSourceDisabledError, Policy
-from cmsmcp.registry import CmsMcpServer, enabled_groups
+from cmsmcp.registry import CmsMcpServer, enabled_groups, withheld_groups
 from cmsmcp.tools import register_adapter_tools
 
 
@@ -150,7 +150,9 @@ def build_server(  # noqa: C901 - per-tool registration blocks dominate the bran
         name=runtime_settings.server_name,
         title="cmsmcp",
         description="CERN/CMS services for the signed-in user (read-only).",
-        instructions=routing.instructions(enabled_groups(runtime_settings.profiles)),
+        instructions=routing.instructions(
+            enabled_groups(runtime_settings.profiles), withheld_groups(runtime_settings)
+        ),
         version=runtime_settings.server_version or __version__,
     )
 

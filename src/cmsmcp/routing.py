@@ -87,14 +87,24 @@ STRATEGY = (
 )
 
 
-def instructions(groups: Iterable[str] | None) -> str:
-    """Server instructions covering only the enabled groups."""
-    enabled = set(GROUP_GUIDE) if groups is None else set(groups)
+def _group_of_part(part: str) -> str:
+    return part.split(maxsplit=1)[0].split("_", maxsplit=1)[0]
+
+
+def instructions(groups: Iterable[str] | None, withheld: Iterable[str] = ()) -> str:
+    """Server instructions covering only the enabled groups.
+
+    ``withheld`` groups (opt-in sources left off) are dropped from the guide
+    and from every route, so the agent is never pointed at them.
+    """
+    withheld = set(withheld)
+    enabled = (set(GROUP_GUIDE) if groups is None else set(groups)) - withheld
     guide = "; ".join(f"{g}_* = {text}" for g, text in GROUP_GUIDE.items() if g in enabled)
     routes = "; ".join(
-        f"{question} -> {where}"
+        f"{question} -> {' + '.join(parts)}"
         for question, where in ROUTES
-        if any(part.split()[0].split("_")[0] in enabled for part in where.split(" + "))
+        if (parts := [p for p in where.split(" + ") if _group_of_part(p) not in withheld])
+        and any(_group_of_part(part) in enabled for part in parts)
     )
     return (
         "cmsmcp: CERN/CMS services as the signed-in user. If a tool says AUTH_REQUIRED, "
