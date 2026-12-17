@@ -129,7 +129,38 @@ cmsmcp setup
 - **Browser:** Google Chrome, Chromium or Microsoft Edge in `/Applications` or `~/Applications` is found automatically. For any other browser, set `CMSMCP_BROWSER_EXECUTABLE` to the binary inside the `.app` bundle (for example `.../Contents/MacOS/...`).
 - **Kerberos (optional):** macOS ships Heimdal `kinit`/`klist`. Check that `kinit <username>@CERN.CH` works; if it doesn't, add the `CERN.CH` realm to `/etc/krb5.conf`. Then use `uv tool install --force '/path/to/cmsmcp[kerberos]'` for `cmsmcp login` (no compiler needed).
 - **lxplus (optional):** `cmsmcp setup lxplus`, then `cmsmcp connect` as on Linux.
-- **Grid (optional):** put `usercert.pem`/`userkey.pem` in `~/.globus`. `voms-proxy-init` and `dasgoclient` are not part of macOS, so DAS/DQM/Rucio need you to install the grid tools yourself, or to point `CMSMCP_GRID_CERT_FILE`/`CMSMCP_GRID_KEY_FILE` at a proxy copied from lxplus.
+- **Grid (optional):** put `usercert.pem`/`userkey.pem` in `~/.globus`. Neither
+  `voms-proxy-init` nor `dasgoclient` ships with macOS, but both exist for it, so
+  DAS/DQM/Rucio can work entirely on the laptop:
+
+  ```bash
+  conda install -c conda-forge voms          # voms-proxy-init, osx-64 and osx-arm64
+  # dasgoclient: dasgoclient_osx_aarch64 (or _osx) from
+  # https://github.com/dmwm/dasgoclient/releases, onto your PATH as `dasgoclient`
+  ```
+
+  The clients also need trust material macOS has no copy of — CA certificates, the
+  VO server list and the VOMS trust anchors. Copy the three directories of
+  `/cvmfs/grid.cern.ch/etc/grid-security` (`certificates`, `vomsdir`, `vomses`)
+  from any grid node, then point the clients at them:
+
+  ```bash
+  export X509_CERT_DIR=~/.grid-security/certificates
+  export X509_VOMS_DIR=~/.grid-security/vomsdir
+  export VOMS_USERCONF=~/.grid-security/vomses   # NB: not X509_VOMSES, which this client ignores
+  voms-proxy-init -voms cms -rfc -valid 192:00
+  ```
+
+  If your `~/.globus/userkey.pem` is passphrase-encrypted (it is, if it came from a
+  `.p12`), nothing can use the cert/key pair unattended: make a proxy as above and
+  point `CMSMCP_GRID_CERT_FILE`/`CMSMCP_GRID_KEY_FILE` at that one file, or at a
+  proxy copied from lxplus.
+
+  One symptom worth recognising, not macOS-specific but easy to misread as a
+  credential problem: if DBS queries come back empty while Rucio-backed ones
+  (`site ...`) succeed, the `cmsweb.cern.ch:8443` endpoint named in the DAS maps
+  is unreachable from your network. Port 443 serves the same API, so that is a
+  firewall question, not a certificate one.
 
 ### Windows setup (unsupported)
 
