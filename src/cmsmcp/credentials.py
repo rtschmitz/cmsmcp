@@ -97,15 +97,24 @@ def check_sso(settings: Settings) -> Check:
     return Check(MISSING, "not signed in: run `cmsmcp login` (Kerberos) or `cmsmcp setup sso`")
 
 
+async def kerberos_principal() -> str | None:
+    """The principal of the current ticket cache, valid or expired, if any."""
+    klist = oscompat.kerberos_tool("klist")
+    if klist is None:
+        return None
+    listing = await run_command([klist], timeout_seconds=10)
+    found = re.search(rb"[Pp]rincipal:\s*(\S+)", listing.stdout)
+    return found.group(1).decode() if found else None
+
+
 async def check_kerberos(settings: Settings) -> Check:  # noqa: ARG001 - uniform signature
     klist = oscompat.kerberos_tool("klist")
     if klist is None:
         hint = oscompat.kerberos_install_hint("install krb5-workstation / krb5-user")
         return Check(MISSING, f"klist not installed ({hint})")
     valid = await run_command([klist, "-s"], timeout_seconds=10)
-    listing = await run_command([klist], timeout_seconds=10)
-    principal = re.search(rb"[Pp]rincipal:\s*(\S+)", listing.stdout)
-    who = principal.group(1).decode() if principal else "unknown principal"
+    principal = await kerberos_principal()
+    who = principal or "unknown principal"
     if valid.exit_code == 0:
         return Check(OK, f"ticket for {who}")
     if principal:

@@ -51,7 +51,10 @@ def test_missing_gssapi_explains_the_optional_extra(monkeypatch: pytest.MonkeyPa
     monkeypatch.setitem(sys.modules, "gssapi", None)
     with pytest.raises(KerberosLoginError) as excinfo:
         kerberos.check_kerberos_ticket()
-    assert "--extra kerberos" in (excinfo.value.instructions or "")
+    instructions = excinfo.value.instructions or ""
+    # Platform-neutral: the message must name the extra and a way to install it.
+    assert "cmsmcp[kerberos]" in instructions
+    assert "uv tool install" in instructions
 
 
 # --- fake browser -----------------------------------------------------------
@@ -421,3 +424,18 @@ def test_cli_rejects_malformed_otp_before_starting(settings: Settings) -> None:
     factory = _collector_factory({})
     assert run(["--otp", "12ab"], settings=settings, collector_factory=factory) == 2
     assert factory.calls == []
+
+
+def test_gssapi_hint_mentions_the_tool_install_everywhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`uv sync` only works in a checkout; a tool install needs the extra on the tool."""
+    monkeypatch.setattr(kerberos.oscompat, "IS_MACOS", False)
+    monkeypatch.setattr(kerberos.oscompat, "IS_WINDOWS", False)
+    linux_hint = kerberos._gssapi_install_hint()
+    assert "uv tool install" in linux_hint
+    assert "libkrb5-dev" in linux_hint
+
+    monkeypatch.setattr(kerberos.oscompat, "IS_MACOS", True)
+    macos_hint = kerberos._gssapi_install_hint()
+    assert "uv tool install" in macos_hint
+    # A prebuilt wheel is used there, so no Kerberos headers are needed.
+    assert "libkrb5-dev" not in macos_hint

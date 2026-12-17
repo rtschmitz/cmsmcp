@@ -41,6 +41,7 @@ from cmsmcp.credentials import (
     TokenSpec,
     check_grid,
     check_kerberos,
+    kerberos_principal,
     check_lxplus,
     check_sso,
     check_token,
@@ -256,8 +257,14 @@ class Setup:
             hint = oscompat.kerberos_install_hint("krb5-workstation or krb5-user")
             self.io.say(f"  Install the Kerberos client ({hint}), then rerun.")
             return
-        user = self.settings.lxplus_user or os.environ.get("USER", "")
-        principal = self.io.ask(f"  CERN principal [{user}@CERN.CH]: ").strip() or f"{user}@CERN.CH"
+        # The local account name is rarely the CERN one, so prefer a principal we
+        # can observe: an existing ticket cache first, then the configured lxplus
+        # user, and only then $USER.
+        default = asyncio.run(kerberos_principal())
+        if not default:
+            user = self.settings.lxplus_user or os.environ.get("USER", "")
+            default = f"{user}@CERN.CH"
+        principal = self.io.ask(f"  CERN principal [{default}]: ").strip() or default
         if "@" not in principal:
             principal = f"{principal}@CERN.CH"
         self.io.run([oscompat.kerberos_command("kinit"), principal])
