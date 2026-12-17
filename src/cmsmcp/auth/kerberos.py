@@ -31,6 +31,7 @@ from urllib.parse import urljoin, urlsplit
 from playwright.async_api import BrowserContext, Page, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
+from cmsmcp import oscompat
 from cmsmcp.auth.browser import _close_resource, _launch_browser
 from cmsmcp.auth.store import SessionRecord
 from cmsmcp.config.settings import Settings
@@ -75,16 +76,30 @@ class KerberosLoginError(CMSMCPError):
     code = ErrorCode.AUTH_REQUIRED
 
 
+def _gssapi_install_hint() -> str:
+    """How to add the `kerberos` extra, for how cmsmcp was actually installed.
+
+    `uv sync` only works in a developer checkout; a `uv tool install` deployment
+    needs the extra on the tool itself. macOS and Windows get a prebuilt gssapi
+    wheel, so they need no Kerberos development headers.
+    """
+    tool_install = "uv tool install --force 'cmsmcp[kerberos]'  # or the path to your checkout"
+    if oscompat.IS_MACOS or oscompat.IS_WINDOWS:
+        return f"Install it with `{tool_install}` (a prebuilt wheel; no compiler needed)."
+    return (
+        f"Install it with `{tool_install}`, or `uv sync --extra kerberos` in a checkout. "
+        "Building gssapi from source needs the Kerberos development headers "
+        "(e.g. `apt install libkrb5-dev`, `dnf install krb5-devel`)."
+    )
+
+
 def _gssapi() -> Any:
     try:
         import gssapi  # noqa: PLC0415 - optional extra, imported only for this flow
     except ImportError as exc:
         raise KerberosLoginError(
             "Kerberos login needs the optional python-gssapi package",
-            instructions=(
-                "Install it with `uv sync --extra kerberos` (building it needs the "
-                "Kerberos development headers, e.g. `apt install libkrb5-dev`)."
-            ),
+            instructions=_gssapi_install_hint(),
         ) from exc
     return gssapi
 
